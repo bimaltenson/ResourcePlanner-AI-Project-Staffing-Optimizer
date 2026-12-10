@@ -38,7 +38,7 @@ The application is expected to include the following features:
 - Add tasks with estimated working hours.
 - Define required skills for each task.
 - Set project priorities and deadlines.
-- Manage dependencies between tasks.
+- Manage dependencies between tasks. 
 
 ### AI-Assisted Staffing Requests
 - Allow managers to describe staffing requirements in everyday language.

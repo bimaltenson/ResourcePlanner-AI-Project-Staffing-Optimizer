@@ -3,7 +3,9 @@ import os
 import json
 import uuid
 import sqlite3
-from datetime import datetime
+import re
+from datetime import datetime, date
+from zoneinfo import ZoneInfo
 
 import streamlit as st
 import pandas as pd
@@ -13,9 +15,9 @@ from dotenv import load_dotenv
 from google import genai
 
 
-# ==================================================
+# ============================================================
 # 1. CONFIGURATION
-# ==================================================
+# ============================================================
 
 st.set_page_config(
     page_title="ResourcePlanner",
@@ -24,14 +26,14 @@ st.set_page_config(
 )
 
 load_dotenv()
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 DB_FILE = "resourceplanner.db"
 
 
-# ==================================================
+# ============================================================
 # 2. DATABASE FUNCTIONS
-# ==================================================
+# ============================================================
 
 def get_connection():
     return sqlite3.connect(DB_FILE)
@@ -190,9 +192,9 @@ def delete_employee_from_database(name):
         )
 
 
-# ==================================================
-# 3. REQUEST HISTORY DATABASE FUNCTIONS
-# ==================================================
+# ============================================================
+# 3. STAFFING REQUEST DATABASE FUNCTIONS
+# ============================================================
 
 def load_request_history():
 
@@ -271,13 +273,9 @@ def update_request_in_database(record):
         )
 
 
-# Initialize database before loading data.
-initialize_database()
-
-
-# ==================================================
+# ============================================================
 # 4. EMPLOYEE CALCULATIONS
-# ==================================================
+# ============================================================
 
 def update_employee_calculations(data):
 
@@ -303,12 +301,11 @@ def update_employee_calculations(data):
     return data
 
 
-# ==================================================
-# 5. SESSION STATE
-# ==================================================
+# ============================================================
+# 5. INITIALIZE DATABASE AND SESSION STATE
+# ============================================================
 
-if "employees" not in st.session_state:
-    st.session_state.employees = load_employees()
+initialize_database()
 
 if "submitted_request" not in st.session_state:
     st.session_state.submitted_request = None
@@ -316,12 +313,8 @@ if "submitted_request" not in st.session_state:
 if "ai_result" not in st.session_state:
     st.session_state.ai_result = None
 
-if "request_history" not in st.session_state:
-    st.session_state.request_history = load_request_history()
-
 if "current_request_id" not in st.session_state:
     st.session_state.current_request_id = None
-
 
 employees = update_employee_calculations(
     load_employees()
@@ -330,9 +323,9 @@ employees = update_employee_calculations(
 st.session_state.employees = employees
 
 
-# ==================================================
+# ============================================================
 # 6. PROJECT DATA
-# ==================================================
+# ============================================================
 
 projects = pd.DataFrame({
     "Project": ["Alpha", "Beta", "Gamma"],
@@ -340,63 +333,291 @@ projects = pd.DataFrame({
 })
 
 
-# ==================================================
+# ============================================================
 # 7. PAGE HEADER
-# ==================================================
+# ============================================================
 
 st.title("📊 ResourcePlanner")
 st.subheader("AI Project Staffing Optimizer")
+st.caption(f"Validation build: 31-Dec-2026 | Running file: {os.path.abspath(__file__)}")
 
 st.write(
-    "Manage employees, projects and resource allocation "
-    "in one place."
+    "Manage employees, monitor resource utilization "
+    "and optimize project staffing."
 )
 
 
-# ==================================================
-# 8. DASHBOARD OVERVIEW
-# ==================================================
+# ============================================================
+# 8. IMPROVED DASHBOARD
+# ============================================================
 
 st.divider()
-st.header("Dashboard Overview")
+st.header("📈 Dashboard Overview")
+
+employees = update_employee_calculations(
+    load_employees()
+)
+
+total_employees = len(employees)
+
+total_assigned_hours = int(
+    employees["Assigned Hours"].sum()
+)
+
+total_available_hours = int(
+    employees["Available Hours"].sum()
+)
+
+total_remaining_hours = int(
+    employees["Remaining Hours"].sum()
+)
+
+average_workload = (
+    round(employees["Workload (%)"].mean(), 1)
+    if not employees.empty
+    else 0
+)
+
+high_workload_count = (
+    int((employees["Workload (%)"] > 80).sum())
+    if not employees.empty
+    else 0
+)
+
+# Main dashboard metrics
 
 col1, col2, col3, col4 = st.columns(4)
 
-col1.metric("Total Employees", len(employees))
-col2.metric("Total Projects", len(projects))
+col1.metric(
+    "Total Employees",
+    total_employees
+)
+
+col2.metric(
+    "Assigned Hours",
+    total_assigned_hours
+)
 
 col3.metric(
-    "Assigned Hours",
-    int(employees["Assigned Hours"].sum())
+    "Remaining Hours",
+    total_remaining_hours
 )
 
 col4.metric(
-    "Remaining Hours",
-    int(employees["Remaining Hours"].sum())
+    "Average Workload",
+    f"{average_workload}%"
 )
 
+st.divider()
 
-# ==================================================
-# 9. EMPLOYEE WORKLOAD
-# ==================================================
+# Additional resource metrics
+
+st.subheader("Resource Capacity")
+
+capacity_col1, capacity_col2, capacity_col3 = st.columns(3)
+
+capacity_col1.metric(
+    "Total Capacity",
+    f"{total_available_hours} hours"
+)
+
+capacity_col2.metric(
+    "Available Capacity",
+    f"{total_remaining_hours} hours"
+)
+
+capacity_col3.metric(
+    "Employees Above 80% Workload",
+    high_workload_count
+)
+
+# Resource utilization progress
+
+if total_available_hours > 0:
+
+    utilization = (
+        total_assigned_hours / total_available_hours
+    )
+
+    st.write("**Overall Resource Utilization**")
+
+    st.progress(
+        min(max(utilization, 0.0), 1.0),
+        text=f"{utilization * 100:.1f}% of total capacity assigned"
+    )
+
+# Workload alerts
 
 st.divider()
-st.header("Employee Workload")
+st.subheader("⚠️ Workload Alerts")
+
+if employees.empty:
+
+    st.info("No employee records available.")
+
+else:
+
+    overloaded = employees[
+        employees["Workload (%)"] > 80
+    ]
+
+    if overloaded.empty:
+
+        st.success(
+            "No employees currently have workload above 80%."
+        )
+
+    else:
+
+        st.warning(
+            f"{len(overloaded)} employee(s) have workload above 80%."
+        )
+
+        alert_display = overloaded[
+            [
+                "Employee",
+                "Assigned Hours",
+                "Available Hours",
+                "Remaining Hours",
+                "Workload (%)"
+            ]
+        ].copy()
+
+        alert_display["Workload (%)"] = (
+            alert_display["Workload (%)"].round(1)
+        )
+
+        st.dataframe(
+            alert_display,
+            width="stretch",
+            hide_index=True
+        )
+
+# Employee workload chart
+
+st.divider()
+st.subheader("Employee Workload Distribution")
 
 if not employees.empty:
 
-    fig = px.bar(
-        employees,
+    workload_chart = px.bar(
+        employees.sort_values(
+            "Workload (%)",
+            ascending=False
+        ),
         x="Employee",
         y="Workload (%)",
-        title="Employee Workload Distribution",
+        color="Workload (%)",
+        color_continuous_scale="RdYlGn_r",
         range_y=[0, 100],
-        text_auto=".1f"
+        text_auto=".1f",
+        title="Workload Percentage by Employee"
     )
 
-    st.plotly_chart(fig, width="stretch")
+    workload_chart.update_layout(
+        xaxis_title="Employee",
+        yaxis_title="Workload (%)",
+        coloraxis_showscale=False
+    )
 
-    st.subheader("Employee Details")
+    st.plotly_chart(
+        workload_chart,
+        width="stretch"
+    )
+
+# Assigned and remaining hours comparison
+
+st.subheader("Employee Capacity Comparison")
+
+if not employees.empty:
+
+    capacity_data = employees[
+        [
+            "Employee",
+            "Assigned Hours",
+            "Remaining Hours"
+        ]
+    ].melt(
+        id_vars="Employee",
+        var_name="Hour Type",
+        value_name="Hours"
+    )
+
+    capacity_chart = px.bar(
+        capacity_data,
+        x="Employee",
+        y="Hours",
+        color="Hour Type",
+        barmode="stack",
+        title="Assigned Hours vs Remaining Hours"
+    )
+
+    st.plotly_chart(
+        capacity_chart,
+        width="stretch"
+    )
+
+# Skill distribution
+
+st.divider()
+st.subheader("Employee Skill Distribution")
+
+if not employees.empty:
+
+    skill_records = []
+
+    for _, employee in employees.iterrows():
+
+        for skill in employee["Skills"]:
+
+            skill_records.append({
+                "Skill": skill,
+                "Employee": employee["Employee"]
+            })
+
+    if skill_records:
+
+        skill_df = pd.DataFrame(skill_records)
+
+        skill_counts = (
+            skill_df.groupby("Skill")
+            .size()
+            .reset_index(name="Employees")
+            .sort_values(
+                "Employees",
+                ascending=False
+            )
+        )
+
+        skill_chart = px.bar(
+            skill_counts,
+            x="Skill",
+            y="Employees",
+            text="Employees",
+            title="Number of Employees per Skill"
+        )
+
+        st.plotly_chart(
+            skill_chart,
+            width="stretch"
+        )
+
+        st.dataframe(
+            skill_counts,
+            width="stretch",
+            hide_index=True
+        )
+
+    else:
+
+        st.info("No employee skills have been recorded.")
+
+# Full employee details
+
+st.divider()
+st.subheader("Employee Details")
+
+if not employees.empty:
 
     employee_display = employees.copy()
 
@@ -406,20 +627,20 @@ if not employees.empty:
         )
     )
 
+    employee_display["Workload (%)"] = (
+        employee_display["Workload (%)"].round(1)
+    )
+
     st.dataframe(
         employee_display,
         width="stretch",
         hide_index=True
     )
 
-else:
 
-    st.info("No employees available.")
-
-
-# ==================================================
-# 10. EMPLOYEE MANAGEMENT
-# ==================================================
+# ============================================================
+# 9. EMPLOYEE MANAGEMENT
+# ============================================================
 
 st.divider()
 st.header("Employee Management")
@@ -436,9 +657,9 @@ tab_add, tab_edit, tab_delete = st.tabs([
 ])
 
 
-# --------------------------------------------------
-# 10A. ADD EMPLOYEE
-# --------------------------------------------------
+# ------------------------------------------------------------
+# 9A. ADD EMPLOYEE
+# ------------------------------------------------------------
 
 with tab_add:
 
@@ -529,23 +750,23 @@ with tab_add:
                     st.error(f"Database error: {error}")
 
 
-# --------------------------------------------------
-# 10B. EDIT EMPLOYEE
-# --------------------------------------------------
+# ------------------------------------------------------------
+# 9B. EDIT EMPLOYEE
+# ------------------------------------------------------------
 
 with tab_edit:
 
     st.subheader("Edit Employee Information")
 
-    employees = load_employees()
+    edit_employees = load_employees()
 
-    if employees.empty:
+    if edit_employees.empty:
 
         st.info("No employees available to edit.")
 
     else:
 
-        employee_names = employees["Employee"].tolist()
+        employee_names = edit_employees["Employee"].tolist()
 
         selected_edit_name = st.selectbox(
             "Select Employee",
@@ -553,8 +774,8 @@ with tab_edit:
             key="edit_employee_selection"
         )
 
-        selected_employee = employees[
-            employees["Employee"] == selected_edit_name
+        selected_employee = edit_employees[
+            edit_employees["Employee"] == selected_edit_name
         ].iloc[0]
 
         with st.form("edit_employee_form"):
@@ -652,17 +873,17 @@ with tab_edit:
                         st.error(f"Database error: {error}")
 
 
-# --------------------------------------------------
-# 10C. DELETE EMPLOYEE
-# --------------------------------------------------
+# ------------------------------------------------------------
+# 9C. DELETE EMPLOYEE
+# ------------------------------------------------------------
 
 with tab_delete:
 
     st.subheader("Delete Employee")
 
-    employees = load_employees()
+    delete_employees = load_employees()
 
-    if employees.empty:
+    if delete_employees.empty:
 
         st.info("No employees available to delete.")
 
@@ -670,7 +891,7 @@ with tab_delete:
 
         selected_delete_name = st.selectbox(
             "Select Employee to Delete",
-            employees["Employee"].tolist(),
+            delete_employees["Employee"].tolist(),
             key="delete_employee_selection"
         )
 
@@ -706,9 +927,9 @@ with tab_delete:
                 st.error(f"Database error: {error}")
 
 
-# ==================================================
-# 11. PROJECT OVERVIEW
-# ==================================================
+# ============================================================
+# 10. PROJECT OVERVIEW
+# ============================================================
 
 st.divider()
 st.header("Project Overview")
@@ -720,9 +941,9 @@ st.dataframe(
 )
 
 
-# ==================================================
-# 12. GEMINI CLIENT
-# ==================================================
+# ============================================================
+# 11. GEMINI CLIENT
+# ============================================================
 
 def get_gemini_client():
 
@@ -738,9 +959,9 @@ def get_gemini_client():
     )
 
 
-# ==================================================
-# 13. EMPLOYEE SKILL MATCHING
-# ==================================================
+# ============================================================
+# 12. EMPLOYEE SKILL MATCHING
+# ============================================================
 
 def match_employees(request_data, employee_data):
 
@@ -828,9 +1049,9 @@ def match_employees(request_data, employee_data):
     return results
 
 
-# ==================================================
-# 14. GEMINI AI STAFFING ANALYSIS
-# ==================================================
+# ============================================================
+# 13. GEMINI AI STAFFING ANALYSIS
+# ============================================================
 
 def interpret_staffing_request(
     request_data,
@@ -900,9 +1121,9 @@ Rules:
     return json.loads(result_text)
 
 
-# ==================================================
-# 15. STAFFING REQUEST FORM
-# ==================================================
+# ============================================================
+# 14. STAFFING REQUEST FORM
+# ============================================================
 
 st.divider()
 st.header("Staffing Request")
@@ -958,6 +1179,8 @@ with st.form("staffing_request_form"):
         )
 
         deadline = st.date_input("Project Deadline")
+        berlin_today = datetime.now(ZoneInfo("Europe/Berlin")).date()
+        st.caption(f"Today's date (Berlin): {berlin_today.strftime('%d %B %Y')}")
 
     submitted = st.form_submit_button(
         "Submit Staffing Request",
@@ -966,76 +1189,123 @@ with st.form("staffing_request_form"):
     )
 
 
-# ==================================================
-# 16. SAVE NEW REQUEST
-# ==================================================
+# ============================================================
+def validate_staffing_request(
+    project_name, description, employee_count, required_skills,
+    deadline_value, database_employee_count
+):
+    """Validate all staffing fields before any database insert."""
+    errors = []
+    clean_description = (description or "").strip()
+
+    if not clean_description:
+        errors.append("Please describe your staffing requirements.")
+    elif len(clean_description) < 10:
+        errors.append("Please provide a more detailed description (at least 10 characters).")
+
+    skills = [item.strip() for item in (required_skills or "").split(",") if item.strip()]
+    if not skills:
+        errors.append("Please enter at least one required skill.")
+
+    berlin_today = datetime.now(ZoneInfo("Europe/Berlin")).date()
+    selected_deadline = pd.to_datetime(deadline_value).date()
+    if selected_deadline <= berlin_today:
+        errors.append(
+            f"Invalid deadline: {selected_deadline.strftime('%d %B %Y')} is not in the future. "
+            f"Today in Berlin is {berlin_today.strftime('%d %B %Y')}. "
+            "Please select a date after today."
+        )
+
+    requested_count = int(employee_count)
+    if requested_count > int(database_employee_count):
+        errors.append(
+            f"You requested {requested_count} employees, but only "
+            f"{int(database_employee_count)} employee(s) are currently in the database."
+        )
+
+    mentioned_projects = []
+    for known_project in ("Alpha", "Beta", "Gamma"):
+        pattern = rf"\b(?:project\s+)?{re.escape(known_project)}\b"
+        if re.search(pattern, clean_description, flags=re.IGNORECASE):
+            mentioned_projects.append(known_project)
+
+    if len(mentioned_projects) > 1:
+        errors.append(
+            "The description mentions more than one project "
+            f"({', '.join(mentioned_projects)}). Please describe only the selected project."
+        )
+    elif mentioned_projects and mentioned_projects[0].casefold() != project_name.casefold():
+        errors.append(
+            f"You selected Project {project_name}, but the description mentions "
+            f"Project {mentioned_projects[0]}. Please make them match."
+        )
+
+    unique_skills = []
+    seen = set()
+    for skill in skills:
+        if skill.casefold() not in seen:
+            unique_skills.append(skill)
+            seen.add(skill.casefold())
+
+    return errors, unique_skills
+
+
+# 15. SAVE NEW REQUEST
+# ============================================================
 
 if submitted:
 
-    skills_list = [
-        skill.strip()
-        for skill in required_skills.split(",")
-        if skill.strip()
-    ]
+    current_employee_count = len(load_employees())
 
-    if not request.strip():
+    validation_errors, skills_list = validate_staffing_request(
+        project_name=project_name,
+        description=request,
+        employee_count=employee_count,
+        required_skills=required_skills,
+        deadline_value=deadline,
+        database_employee_count=current_employee_count,
+    )
 
-        st.error("Please describe your staffing requirements.")
-
-    elif not skills_list:
-
-        st.error("Please enter at least one required skill.")
+    if validation_errors:
+        st.error("Staffing request was not submitted. Please correct the following:")
+        for error_message in validation_errors:
+            st.error(error_message)
 
     else:
-
         request_data = {
-
             "project": project_name,
             "description": request.strip(),
             "priority": priority,
             "employees_required": int(employee_count),
             "required_skills": skills_list,
             "estimated_hours": int(estimated_hours),
-            "deadline": str(deadline)
+            "deadline": str(deadline),
         }
 
         request_id = uuid.uuid4().hex[:8]
 
         new_record = {
-
             "request_id": request_id,
-
-            "submitted_at": datetime.now().strftime(
-                "%Y-%m-%d %H:%M:%S"
-            ),
-
+            "submitted_at": datetime.now(
+                ZoneInfo("Europe/Berlin")
+            ).strftime("%Y-%m-%d %H:%M:%S"),
             "request": request_data,
             "ai_result": None,
-            "status": "Pending"
+            "status": "Pending",
         }
 
         try:
-
             save_request_to_database(new_record)
-
-            st.session_state.request_history = (
-                load_request_history()
-            )
-
             st.session_state.submitted_request = request_data
             st.session_state.ai_result = None
             st.session_state.current_request_id = request_id
-
             st.success("Staffing request submitted successfully!")
-
         except sqlite3.Error as error:
-
             st.error(f"Database error: {error}")
 
 
-# ==================================================
-# 17. REQUEST MATCHING AND AI ANALYSIS
-# ==================================================
+# 16. REQUEST MATCHING AND AI ANALYSIS
+# ============================================================
 
 if st.session_state.submitted_request is not None:
 
@@ -1068,7 +1338,6 @@ if st.session_state.submitted_request is not None:
     st.divider()
     st.header("Employee Skill Matching")
 
-    # Reload employee information from SQLite.
     employees = update_employee_calculations(
         load_employees()
     )
@@ -1139,21 +1408,19 @@ if st.session_state.submitted_request is not None:
                     matching_results
                 )
 
-                current_record = next(
-                    (
-                        record
-                        for record in st.session_state.request_history
-                        if record["request_id"]
-                        == st.session_state.current_request_id
-                    ),
-                    None
-                )
+                with get_connection() as conn:
 
-                if current_record:
-
-                    current_record["ai_result"] = ai_result
-
-                    update_request_in_database(current_record)
+                    conn.execute(
+                        """
+                        UPDATE staffing_requests
+                        SET ai_result = ?
+                        WHERE request_id = ?
+                        """,
+                        (
+                            json.dumps(ai_result),
+                            st.session_state.current_request_id
+                        )
+                    )
 
                 st.session_state.ai_result = ai_result
 
@@ -1164,9 +1431,9 @@ if st.session_state.submitted_request is not None:
             st.error(f"AI analysis failed: {error}")
 
 
-    # ==================================================
-    # 18. DISPLAY AI RESULTS
-    # ==================================================
+    # ========================================================
+    # 17. DISPLAY AI RESULTS
+    # ========================================================
 
     if st.session_state.ai_result is not None:
 
@@ -1266,20 +1533,20 @@ if st.session_state.submitted_request is not None:
             st.json(result)
 
 
-# ==================================================
-# 19. STAFFING REQUEST HISTORY
-# ==================================================
+# ============================================================
+# 18. STAFFING REQUEST HISTORY
+# ============================================================
 
 st.divider()
 st.header("Staffing Request History")
 
-st.session_state.request_history = load_request_history()
+request_history = load_request_history()
 
-if st.session_state.request_history:
+if request_history:
 
     history_rows = []
 
-    for record in st.session_state.request_history:
+    for record in request_history:
 
         request_data = record["request"]
 
@@ -1315,16 +1582,14 @@ if st.session_state.request_history:
         hide_index=True
     )
 
-    # ----------------------------------------------
     # CSV EXPORT
-    # ----------------------------------------------
 
     st.divider()
     st.subheader("Export Staffing Requests")
 
     export_rows = []
 
-    for record in st.session_state.request_history:
+    for record in request_history:
 
         request_data = record["request"]
         ai_result = record.get("ai_result")
@@ -1378,9 +1643,7 @@ if st.session_state.request_history:
         type="primary"
     )
 
-    # ----------------------------------------------
-    # STATUS MANAGEMENT
-    # ----------------------------------------------
+    # REQUEST STATUS
 
     st.divider()
     st.subheader("Manage Request Status")
@@ -1390,7 +1653,7 @@ if st.session_state.request_history:
             f'{record["request"]["project"]} - '
             f'{record["request_id"]}'
         )
-        for record in st.session_state.request_history
+        for record in request_history
     }
 
     selected_request_id = st.selectbox(
@@ -1401,7 +1664,7 @@ if st.session_state.request_history:
 
     selected_record = next(
         record
-        for record in st.session_state.request_history
+        for record in request_history
         if record["request_id"] == selected_request_id
     )
 
@@ -1448,9 +1711,7 @@ if st.session_state.request_history:
         selected_record["status"]
     )
 
-    # ----------------------------------------------
     # SELECTED REQUEST DETAILS
-    # ----------------------------------------------
 
     st.divider()
     st.subheader("Selected Request Details")
@@ -1495,9 +1756,9 @@ else:
     st.info("No staffing requests have been submitted yet.")
 
 
-# ==================================================
-# 20. FOOTER
-# ==================================================
+# ============================================================
+# 19. FOOTER
+# ============================================================
 
 st.divider()
 

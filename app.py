@@ -2,6 +2,7 @@
 import os
 import json
 import uuid
+import sqlite3
 from datetime import datetime
 
 import streamlit as st
@@ -25,47 +26,269 @@ st.set_page_config(
 load_dotenv()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
+DB_FILE = "resourceplanner.db"
+
 
 # ==================================================
-# 2. INITIAL EMPLOYEE DATA
+# 2. DATABASE FUNCTIONS
 # ==================================================
 
-def create_initial_employees():
+def get_connection():
+    return sqlite3.connect(DB_FILE)
 
-    data = {
-        "Employee": [
-            "John", "Sarah", "David", "Emma", "Michael",
-            "Olivia", "James", "Sophia", "Daniel", "Noah"
-        ],
 
-        "Skills": [
-            ["Python", "SQL", "Data Analysis"],
-            ["Python", "Machine Learning", "Data Analysis"],
-            ["SQL", "Database Management"],
-            ["Python", "SQL", "Data Analysis", "Excel"],
-            ["SQL", "Python", "Data Visualization"],
-            ["Python", "SQL", "Machine Learning"],
-            ["Python", "Machine Learning", "Data Analysis"],
-            ["SQL", "Python", "Machine Learning"],
-            ["Python", "SQL", "Data Analysis"],
-            ["Python", "SQL", "Machine Learning", "Excel"]
-        ],
+def initialize_database():
 
-        "Assigned Hours": [
-            15, 12, 10, 8, 12, 5, 6, 4, 8, 3
-        ],
+    with get_connection() as conn:
 
-        "Available Hours": [
-            20, 20, 18, 20, 20, 20, 20, 20, 20, 20
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS employees (
+                employee TEXT PRIMARY KEY,
+                skills TEXT NOT NULL,
+                assigned_hours INTEGER NOT NULL,
+                available_hours INTEGER NOT NULL
+            )
+        """)
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS staffing_requests (
+                request_id TEXT PRIMARY KEY,
+                submitted_at TEXT NOT NULL,
+                request_data TEXT NOT NULL,
+                ai_result TEXT,
+                status TEXT NOT NULL DEFAULT 'Pending'
+            )
+        """)
+
+        employee_count = conn.execute(
+            "SELECT COUNT(*) FROM employees"
+        ).fetchone()[0]
+
+        if employee_count == 0:
+
+            initial_employees = [
+                ("John", ["Python", "SQL", "Data Analysis"], 15, 20),
+                ("Sarah", ["Python", "Machine Learning", "Data Analysis"], 12, 20),
+                ("David", ["SQL", "Database Management"], 10, 18),
+                ("Emma", ["Python", "SQL", "Data Analysis", "Excel"], 8, 20),
+                ("Michael", ["SQL", "Python", "Data Visualization"], 12, 20),
+                ("Olivia", ["Python", "SQL", "Machine Learning"], 5, 20),
+                ("James", ["Python", "Machine Learning", "Data Analysis"], 6, 20),
+                ("Sophia", ["SQL", "Python", "Machine Learning"], 4, 20),
+                ("Daniel", ["Python", "SQL", "Data Analysis"], 8, 20),
+                ("Noah", ["Python", "SQL", "Machine Learning", "Excel"], 3, 20)
+            ]
+
+            for employee in initial_employees:
+
+                conn.execute(
+                    """
+                    INSERT INTO employees
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (
+                        employee[0],
+                        json.dumps(employee[1]),
+                        employee[2],
+                        employee[3]
+                    )
+                )
+
+
+def load_employees():
+
+    with get_connection() as conn:
+
+        rows = conn.execute("""
+            SELECT employee, skills, assigned_hours, available_hours
+            FROM employees
+            ORDER BY employee
+        """).fetchall()
+
+    data = []
+
+    for row in rows:
+
+        data.append({
+            "Employee": row[0],
+            "Skills": json.loads(row[1]),
+            "Assigned Hours": row[2],
+            "Available Hours": row[3]
+        })
+
+    return pd.DataFrame(
+        data,
+        columns=[
+            "Employee",
+            "Skills",
+            "Assigned Hours",
+            "Available Hours"
         ]
-    }
+    )
 
-    return pd.DataFrame(data)
 
+def add_employee_to_database(
+    name,
+    skills,
+    assigned_hours,
+    available_hours
+):
+
+    with get_connection() as conn:
+
+        conn.execute(
+            """
+            INSERT INTO employees
+            (employee, skills, assigned_hours, available_hours)
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                name,
+                json.dumps(skills),
+                assigned_hours,
+                available_hours
+            )
+        )
+
+
+def update_employee_in_database(
+    original_name,
+    new_name,
+    skills,
+    assigned_hours,
+    available_hours
+):
+
+    with get_connection() as conn:
+
+        conn.execute(
+            """
+            UPDATE employees
+            SET employee = ?,
+                skills = ?,
+                assigned_hours = ?,
+                available_hours = ?
+            WHERE employee = ?
+            """,
+            (
+                new_name,
+                json.dumps(skills),
+                assigned_hours,
+                available_hours,
+                original_name
+            )
+        )
+
+
+def delete_employee_from_database(name):
+
+    with get_connection() as conn:
+
+        conn.execute(
+            "DELETE FROM employees WHERE employee = ?",
+            (name,)
+        )
+
+
+# ==================================================
+# 3. REQUEST HISTORY DATABASE FUNCTIONS
+# ==================================================
+
+def load_request_history():
+
+    with get_connection() as conn:
+
+        rows = conn.execute("""
+            SELECT request_id, submitted_at,
+                   request_data, ai_result, status
+            FROM staffing_requests
+            ORDER BY submitted_at DESC
+        """).fetchall()
+
+    history = []
+
+    for row in rows:
+
+        history.append({
+            "request_id": row[0],
+            "submitted_at": row[1],
+            "request": json.loads(row[2]),
+            "ai_result": (
+                json.loads(row[3]) if row[3] else None
+            ),
+            "status": row[4]
+        })
+
+    return history
+
+
+def save_request_to_database(record):
+
+    with get_connection() as conn:
+
+        conn.execute(
+            """
+            INSERT INTO staffing_requests
+            (request_id, submitted_at, request_data, ai_result, status)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                record["request_id"],
+                record["submitted_at"],
+                json.dumps(record["request"]),
+                (
+                    json.dumps(record["ai_result"])
+                    if record.get("ai_result") is not None
+                    else None
+                ),
+                record.get("status", "Pending")
+            )
+        )
+
+
+def update_request_in_database(record):
+
+    with get_connection() as conn:
+
+        conn.execute(
+            """
+            UPDATE staffing_requests
+            SET request_data = ?,
+                ai_result = ?,
+                status = ?
+            WHERE request_id = ?
+            """,
+            (
+                json.dumps(record["request"]),
+                (
+                    json.dumps(record["ai_result"])
+                    if record.get("ai_result") is not None
+                    else None
+                ),
+                record.get("status", "Pending"),
+                record["request_id"]
+            )
+        )
+
+
+# Initialize database before loading data.
+initialize_database()
+
+
+# ==================================================
+# 4. EMPLOYEE CALCULATIONS
+# ==================================================
 
 def update_employee_calculations(data):
 
     data = data.copy()
+
+    if data.empty:
+
+        data["Remaining Hours"] = pd.Series(dtype=int)
+        data["Workload (%)"] = pd.Series(dtype=float)
+
+        return data
 
     data["Remaining Hours"] = (
         data["Available Hours"] - data["Assigned Hours"]
@@ -81,11 +304,11 @@ def update_employee_calculations(data):
 
 
 # ==================================================
-# 3. SESSION STATE
+# 5. SESSION STATE
 # ==================================================
 
 if "employees" not in st.session_state:
-    st.session_state.employees = create_initial_employees()
+    st.session_state.employees = load_employees()
 
 if "submitted_request" not in st.session_state:
     st.session_state.submitted_request = None
@@ -94,20 +317,21 @@ if "ai_result" not in st.session_state:
     st.session_state.ai_result = None
 
 if "request_history" not in st.session_state:
-    st.session_state.request_history = []
+    st.session_state.request_history = load_request_history()
 
 if "current_request_id" not in st.session_state:
     st.session_state.current_request_id = None
 
+
 employees = update_employee_calculations(
-    st.session_state.employees
+    load_employees()
 )
 
 st.session_state.employees = employees
 
 
 # ==================================================
-# 4. PROJECT DATA
+# 6. PROJECT DATA
 # ==================================================
 
 projects = pd.DataFrame({
@@ -117,7 +341,7 @@ projects = pd.DataFrame({
 
 
 # ==================================================
-# 5. PAGE HEADER
+# 7. PAGE HEADER
 # ==================================================
 
 st.title("📊 ResourcePlanner")
@@ -130,7 +354,7 @@ st.write(
 
 
 # ==================================================
-# 6. DASHBOARD OVERVIEW
+# 8. DASHBOARD OVERVIEW
 # ==================================================
 
 st.divider()
@@ -147,13 +371,13 @@ col3.metric(
 )
 
 col4.metric(
-    "Available Hours",
+    "Remaining Hours",
     int(employees["Remaining Hours"].sum())
 )
 
 
 # ==================================================
-# 7. EMPLOYEE WORKLOAD
+# 9. EMPLOYEE WORKLOAD
 # ==================================================
 
 st.divider()
@@ -189,11 +413,12 @@ if not employees.empty:
     )
 
 else:
+
     st.info("No employees available.")
 
 
 # ==================================================
-# 8. EMPLOYEE MANAGEMENT
+# 10. EMPLOYEE MANAGEMENT
 # ==================================================
 
 st.divider()
@@ -201,7 +426,7 @@ st.header("Employee Management")
 
 st.write(
     "Add new employees, edit employee information "
-    "or remove employees from the system."
+    "or remove employees from the database."
 )
 
 tab_add, tab_edit, tab_delete = st.tabs([
@@ -212,7 +437,7 @@ tab_add, tab_edit, tab_delete = st.tabs([
 
 
 # --------------------------------------------------
-# 8A. ADD EMPLOYEE
+# 10A. ADD EMPLOYEE
 # --------------------------------------------------
 
 with tab_add:
@@ -221,14 +446,11 @@ with tab_add:
 
     with st.form("add_employee_form"):
 
-        new_name = st.text_input(
-            "Employee Name",
-            placeholder="Enter employee name"
-        )
+        new_name = st.text_input("Employee Name")
 
         new_skills = st.text_input(
             "Employee Skills",
-            placeholder="Python, SQL, Data Analysis"
+            placeholder="Python, SQL, Power BI"
         )
 
         col1, col2 = st.columns(2)
@@ -251,18 +473,24 @@ with tab_add:
                 value=20
             )
 
-        add_employee_button = st.form_submit_button(
+        add_button = st.form_submit_button(
             "Add Employee",
             type="primary"
         )
 
-        if add_employee_button:
+        if add_button:
+
+            skill_list = [
+                skill.strip()
+                for skill in new_skills.split(",")
+                if skill.strip()
+            ]
 
             if not new_name.strip():
 
                 st.error("Please enter an employee name.")
 
-            elif not new_skills.strip():
+            elif not skill_list:
 
                 st.error("Please enter at least one skill.")
 
@@ -272,54 +500,48 @@ with tab_add:
                     "Assigned hours cannot exceed available hours."
                 )
 
-            elif (
-                employees["Employee"].str.lower()
-                == new_name.strip().lower()
-            ).any():
+            elif new_name.strip().lower() in [
+                name.lower()
+                for name in employees["Employee"].tolist()
+            ]:
 
-                st.error("An employee with this name already exists.")
+                st.error("Employee already exists.")
 
             else:
 
-                skill_list = [
-                    skill.strip()
-                    for skill in new_skills.split(",")
-                    if skill.strip()
-                ]
+                try:
 
-                new_employee = pd.DataFrame([{
-                    "Employee": new_name.strip(),
-                    "Skills": skill_list,
-                    "Assigned Hours": int(new_assigned_hours),
-                    "Available Hours": int(new_available_hours)
-                }])
+                    add_employee_to_database(
+                        new_name.strip(),
+                        skill_list,
+                        int(new_assigned_hours),
+                        int(new_available_hours)
+                    )
 
-                st.session_state.employees = pd.concat(
-                    [
-                        st.session_state.employees,
-                        new_employee
-                    ],
-                    ignore_index=True
-                )
+                    st.success(
+                        f"{new_name.strip()} added successfully!"
+                    )
 
-                st.success(
-                    f"{new_name.strip()} added successfully!"
-                )
+                    st.rerun()
 
-                st.rerun()
+                except sqlite3.Error as error:
+
+                    st.error(f"Database error: {error}")
 
 
 # --------------------------------------------------
-# 8B. EDIT EMPLOYEE
+# 10B. EDIT EMPLOYEE
 # --------------------------------------------------
 
 with tab_edit:
 
     st.subheader("Edit Employee Information")
 
+    employees = load_employees()
+
     if employees.empty:
 
-        st.info("There are no employees to edit.")
+        st.info("No employees available to edit.")
 
     else:
 
@@ -367,27 +589,33 @@ with tab_edit:
                     value=int(selected_employee["Available Hours"])
                 )
 
-            update_employee_button = st.form_submit_button(
+            edit_button = st.form_submit_button(
                 "Save Employee Changes",
                 type="primary"
             )
 
-            if update_employee_button:
+            if edit_button:
 
-                duplicate_name = (
-                    employees["Employee"].str.lower()
-                    == edited_name.strip().lower()
-                )
+                skill_list = [
+                    skill.strip()
+                    for skill in edited_skills.split(",")
+                    if skill.strip()
+                ]
 
-                duplicate_name &= (
-                    employees["Employee"] != selected_edit_name
+                duplicate = (
+                    edited_name.strip().lower()
+                    in [
+                        name.lower()
+                        for name in employee_names
+                        if name != selected_edit_name
+                    ]
                 )
 
                 if not edited_name.strip():
 
                     st.error("Employee name cannot be empty.")
 
-                elif not edited_skills.strip():
+                elif not skill_list:
 
                     st.error("Please enter at least one skill.")
 
@@ -397,65 +625,46 @@ with tab_edit:
                         "Assigned hours cannot exceed available hours."
                     )
 
-                elif duplicate_name.any():
+                elif duplicate:
 
-                    st.error(
-                        "Another employee already uses this name."
-                    )
+                    st.error("Another employee already uses this name.")
 
                 else:
 
-                    edited_skill_list = [
-                        skill.strip()
-                        for skill in edited_skills.split(",")
-                        if skill.strip()
-                    ]
+                    try:
 
-                    employee_index = (
-                        st.session_state.employees[
-                            "Employee"
-                        ] == selected_edit_name
-                    )
+                        update_employee_in_database(
+                            selected_edit_name,
+                            edited_name.strip(),
+                            skill_list,
+                            int(edited_assigned_hours),
+                            int(edited_available_hours)
+                        )
 
-                    st.session_state.employees.loc[
-                        employee_index, "Employee"
-                    ] = edited_name.strip()
+                        st.success(
+                            f"{edited_name.strip()} updated successfully!"
+                        )
 
-                    st.session_state.employees.loc[
-                        employee_index, "Skills"
-                    ] = pd.Series(
-                        [edited_skill_list],
-                        index=st.session_state.employees.index[
-                            employee_index
-                        ]
-                    )
+                        st.rerun()
 
-                    st.session_state.employees.loc[
-                        employee_index, "Assigned Hours"
-                    ] = int(edited_assigned_hours)
+                    except sqlite3.Error as error:
 
-                    st.session_state.employees.loc[
-                        employee_index, "Available Hours"
-                    ] = int(edited_available_hours)
-
-                    st.success(
-                        f"{edited_name.strip()} updated successfully!"
-                    )
-
-                    st.rerun()
+                        st.error(f"Database error: {error}")
 
 
 # --------------------------------------------------
-# 8C. DELETE EMPLOYEE
+# 10C. DELETE EMPLOYEE
 # --------------------------------------------------
 
 with tab_delete:
 
     st.subheader("Delete Employee")
 
+    employees = load_employees()
+
     if employees.empty:
 
-        st.info("There are no employees to delete.")
+        st.info("No employees available to delete.")
 
     else:
 
@@ -480,22 +689,25 @@ with tab_delete:
             disabled=not confirm_delete
         ):
 
-            st.session_state.employees = (
-                st.session_state.employees[
-                    st.session_state.employees["Employee"]
-                    != selected_delete_name
-                ].reset_index(drop=True)
-            )
+            try:
 
-            st.success(
-                f"{selected_delete_name} deleted successfully!"
-            )
+                delete_employee_from_database(
+                    selected_delete_name
+                )
 
-            st.rerun()
+                st.success(
+                    f"{selected_delete_name} deleted successfully!"
+                )
+
+                st.rerun()
+
+            except sqlite3.Error as error:
+
+                st.error(f"Database error: {error}")
 
 
 # ==================================================
-# 9. PROJECT OVERVIEW
+# 11. PROJECT OVERVIEW
 # ==================================================
 
 st.divider()
@@ -509,12 +721,13 @@ st.dataframe(
 
 
 # ==================================================
-# 10. GEMINI CLIENT
+# 12. GEMINI CLIENT
 # ==================================================
 
 def get_gemini_client():
 
     if not GEMINI_API_KEY:
+
         raise ValueError(
             "Gemini API key not found. "
             "Please check your private .env file."
@@ -526,7 +739,7 @@ def get_gemini_client():
 
 
 # ==================================================
-# 11. EMPLOYEE SKILL MATCHING
+# 13. EMPLOYEE SKILL MATCHING
 # ==================================================
 
 def match_employees(request_data, employee_data):
@@ -558,13 +771,12 @@ def match_employees(request_data, employee_data):
             if required_skills else 0
         )
 
-        has_required_capacity = (
+        has_capacity = (
             employee["Remaining Hours"] >= required_hours
         )
 
         is_eligible = (
-            len(missing_skills) == 0
-            and has_required_capacity
+            not missing_skills and has_capacity
         )
 
         employee_results.append({
@@ -592,7 +804,7 @@ def match_employees(request_data, employee_data):
             ),
 
             "Capacity Available": (
-                "Yes" if has_required_capacity else "No"
+                "Yes" if has_capacity else "No"
             ),
 
             "Eligible": (
@@ -617,7 +829,7 @@ def match_employees(request_data, employee_data):
 
 
 # ==================================================
-# 12. GEMINI AI STAFFING ANALYSIS
+# 14. GEMINI AI STAFFING ANALYSIS
 # ==================================================
 
 def interpret_staffing_request(
@@ -627,22 +839,16 @@ def interpret_staffing_request(
 
     client = get_gemini_client()
 
-    employee_data = matching_results.to_dict(
-        orient="records"
-    )
-
     prompt = f"""
 You are an AI staffing assistant for ResourcePlanner.
 
-Analyze the staffing request and employee matching results.
+Analyze this staffing request and matching data.
 
-STAFFING REQUEST:
-
+REQUEST:
 {json.dumps(request_data, ensure_ascii=False)}
 
-EMPLOYEE MATCHING RESULTS:
-
-{json.dumps(employee_data, ensure_ascii=False)}
+EMPLOYEE MATCHING:
+{matching_results.to_json(orient="records")}
 
 Return only valid JSON with these fields:
 
@@ -666,14 +872,12 @@ Each recommended employee must include:
 
 Rules:
 
-1. Use only supplied information.
-2. Recommend only employees marked Eligible = Yes.
-3. Do not invent employee names, skills or availability.
-4. Do not change request values.
-5. Explain if there are not enough eligible employees.
-6. Do not claim final assignment feasibility.
-7. The optimization solver must validate final allocations.
-8. Return valid JSON only.
+1. Recommend only employees marked Eligible = Yes.
+2. Never invent employee details.
+3. Explain if there are not enough eligible employees.
+4. Do not claim final allocation feasibility.
+5. The optimization solver must validate final allocations.
+6. Return valid JSON only.
 """
 
     response = client.models.generate_content(
@@ -682,25 +886,22 @@ Rules:
     )
 
     if not response.text:
+
         raise ValueError("Gemini returned an empty response.")
 
     result_text = response.text.strip()
 
     if result_text.startswith("```"):
 
-        result_text = result_text.split(
-            "\n", 1
-        )[1]
+        result_text = result_text.split("\n", 1)[1]
 
-        result_text = result_text.rsplit(
-            "```", 1
-        )[0].strip()
+        result_text = result_text.rsplit("```", 1)[0].strip()
 
     return json.loads(result_text)
 
 
 # ==================================================
-# 13. STAFFING REQUEST FORM
+# 15. STAFFING REQUEST FORM
 # ==================================================
 
 st.divider()
@@ -725,7 +926,6 @@ with st.form("staffing_request_form"):
     )
 
     st.divider()
-    st.subheader("Staffing Requirements")
 
     col1, col2 = st.columns(2)
 
@@ -767,26 +967,26 @@ with st.form("staffing_request_form"):
 
 
 # ==================================================
-# 14. VALIDATE AND SAVE REQUEST
+# 16. SAVE NEW REQUEST
 # ==================================================
 
 if submitted:
 
+    skills_list = [
+        skill.strip()
+        for skill in required_skills.split(",")
+        if skill.strip()
+    ]
+
     if not request.strip():
 
-        st.warning("Please describe your staffing requirements.")
+        st.error("Please describe your staffing requirements.")
 
-    elif not required_skills.strip():
+    elif not skills_list:
 
-        st.warning("Please enter at least one required skill.")
+        st.error("Please enter at least one required skill.")
 
     else:
-
-        skills_list = [
-            skill.strip()
-            for skill in required_skills.split(",")
-            if skill.strip()
-        ]
 
         request_data = {
 
@@ -801,11 +1001,7 @@ if submitted:
 
         request_id = uuid.uuid4().hex[:8]
 
-        st.session_state.submitted_request = request_data
-        st.session_state.ai_result = None
-        st.session_state.current_request_id = request_id
-
-        st.session_state.request_history.append({
+        new_record = {
 
             "request_id": request_id,
 
@@ -813,14 +1009,32 @@ if submitted:
                 "%Y-%m-%d %H:%M:%S"
             ),
 
-            "request": request_data.copy(),
+            "request": request_data,
             "ai_result": None,
             "status": "Pending"
-        })
+        }
+
+        try:
+
+            save_request_to_database(new_record)
+
+            st.session_state.request_history = (
+                load_request_history()
+            )
+
+            st.session_state.submitted_request = request_data
+            st.session_state.ai_result = None
+            st.session_state.current_request_id = request_id
+
+            st.success("Staffing request submitted successfully!")
+
+        except sqlite3.Error as error:
+
+            st.error(f"Database error: {error}")
 
 
 # ==================================================
-# 15. DISPLAY REQUEST AND MATCHING RESULTS
+# 17. REQUEST MATCHING AND AI ANALYSIS
 # ==================================================
 
 if st.session_state.submitted_request is not None:
@@ -828,48 +1042,35 @@ if st.session_state.submitted_request is not None:
     saved_request = st.session_state.submitted_request
 
     st.divider()
-    st.success("Your staffing request has been submitted successfully!")
+    st.header("Request Summary")
 
-    st.subheader("Request Summary")
+    st.write("**Project:**", saved_request["project"])
+    st.write("**Priority:**", saved_request["priority"])
 
-    col1, col2 = st.columns(2)
+    st.write(
+        "**Employees Required:**",
+        saved_request["employees_required"]
+    )
 
-    with col1:
+    st.write(
+        "**Required Skills:**",
+        ", ".join(saved_request["required_skills"])
+    )
 
-        st.write("**Project:**", saved_request["project"])
-        st.write("**Priority:**", saved_request["priority"])
+    st.write(
+        "**Estimated Hours:**",
+        saved_request["estimated_hours"]
+    )
 
-        st.write(
-            "**Employees Required:**",
-            saved_request["employees_required"]
-        )
-
-        st.write(
-            "**Required Skills:**",
-            ", ".join(saved_request["required_skills"])
-        )
-
-    with col2:
-
-        st.write(
-            "**Estimated Working Hours:**",
-            saved_request["estimated_hours"]
-        )
-
-        st.write("**Project Deadline:**", saved_request["deadline"])
-
-    st.write("**Staffing Description:**", saved_request["description"])
-
-    # ----------------------------------------------
-    # MATCHING
-    # ----------------------------------------------
+    st.write("**Deadline:**", saved_request["deadline"])
+    st.write("**Description:**", saved_request["description"])
 
     st.divider()
     st.header("Employee Skill Matching")
 
-    # Always use the current employee records.
+    # Reload employee information from SQLite.
     employees = update_employee_calculations(
-        st.session_state.employees
+        load_employees()
     )
 
     matching_results = match_employees(
@@ -881,7 +1082,7 @@ if st.session_state.submitted_request is not None:
         matching_results["Eligible"] == "Yes"
     ]
 
-    required_employee_count = saved_request["employees_required"]
+    required_count = saved_request["employees_required"]
 
     st.metric(
         "Eligible Employees",
@@ -894,17 +1095,17 @@ if st.session_state.submitted_request is not None:
         hide_index=True
     )
 
-    if len(eligible_employees) >= required_employee_count:
+    if len(eligible_employees) >= required_count:
 
         st.success(
-            f"{len(eligible_employees)} employees meet "
+            f"{len(eligible_employees)} employees pass "
             "the preliminary skill and capacity checks."
         )
 
         st.subheader("Recommended Candidates")
 
         st.dataframe(
-            eligible_employees.head(required_employee_count),
+            eligible_employees.head(required_count),
             width="stretch",
             hide_index=True
         )
@@ -912,23 +1113,17 @@ if st.session_state.submitted_request is not None:
     else:
 
         st.warning(
-            f"Only {len(eligible_employees)} employees meet "
-            f"all individual skill and capacity checks. "
-            f"{required_employee_count} employees are required."
+            f"Only {len(eligible_employees)} employees are eligible. "
+            f"{required_count} employees are required."
         )
 
     st.caption(
-        "These are preliminary individual checks. "
-        "They do not guarantee complete assignment feasibility."
+        "Preliminary individual checks do not guarantee "
+        "complete assignment feasibility."
     )
 
-
-    # ==================================================
-    # 16. GEMINI AI ANALYSIS
-    # ==================================================
-
     st.divider()
-    st.subheader("AI Staffing Request Analysis")
+    st.subheader("Gemini AI Staffing Analysis")
 
     if st.button(
         "Analyze Request with Gemini AI",
@@ -944,17 +1139,23 @@ if st.session_state.submitted_request is not None:
                     matching_results
                 )
 
-                st.session_state.ai_result = ai_result
-
-                for record in st.session_state.request_history:
-
-                    if (
-                        record["request_id"]
+                current_record = next(
+                    (
+                        record
+                        for record in st.session_state.request_history
+                        if record["request_id"]
                         == st.session_state.current_request_id
-                    ):
+                    ),
+                    None
+                )
 
-                        record["ai_result"] = ai_result
-                        break
+                if current_record:
+
+                    current_record["ai_result"] = ai_result
+
+                    update_request_in_database(current_record)
+
+                st.session_state.ai_result = ai_result
 
                 st.rerun()
 
@@ -964,7 +1165,7 @@ if st.session_state.submitted_request is not None:
 
 
     # ==================================================
-    # 17. DISPLAY AI RESULTS
+    # 18. DISPLAY AI RESULTS
     # ==================================================
 
     if st.session_state.ai_result is not None:
@@ -974,8 +1175,6 @@ if st.session_state.submitted_request is not None:
         st.success("AI analysis completed successfully!")
 
         st.subheader("AI Interpretation")
-
-        st.markdown("### Project Overview")
 
         col1, col2, col3 = st.columns(3)
 
@@ -1012,22 +1211,14 @@ if st.session_state.submitted_request is not None:
             for recommendation in valid_recommendations:
 
                 with st.expander(
-                    f'👤 {recommendation.get("employee", "Unknown")}',
-                    expanded=True
+                    f'👤 {recommendation.get("employee", "Unknown")}'
                 ):
 
                     st.write(
                         "**Matched Skills:**",
                         ", ".join(
                             recommendation.get("matched_skills", [])
-                        ) or "None"
-                    )
-
-                    st.write(
-                        "**Missing Skills:**",
-                        ", ".join(
-                            recommendation.get("missing_skills", [])
-                        ) or "None"
+                        )
                     )
 
                     st.write(
@@ -1045,9 +1236,7 @@ if st.session_state.submitted_request is not None:
 
         else:
 
-            st.warning(
-                "No eligible employees were recommended by Gemini."
-            )
+            st.warning("No eligible employees were recommended.")
 
         st.markdown("### Staffing Conclusion")
 
@@ -1067,33 +1256,24 @@ if st.session_state.submitted_request is not None:
             )
         )
 
-        if len(eligible_employees) >= required_employee_count:
-
-            st.success(
-                "Enough employees pass the preliminary checks."
-            )
-
-        else:
-
-            st.warning(
-                "There are not enough individually eligible employees."
-            )
-
         st.warning(
-            "Final assignment feasibility must be validated "
-            "by the optimization solver."
+            "Final assignments must be validated by the "
+            "optimization solver."
         )
 
         with st.expander("View Technical AI Response"):
+
             st.json(result)
 
 
 # ==================================================
-# 18. STAFFING REQUEST HISTORY
+# 19. STAFFING REQUEST HISTORY
 # ==================================================
 
 st.divider()
 st.header("Staffing Request History")
+
+st.session_state.request_history = load_request_history()
 
 if st.session_state.request_history:
 
@@ -1129,10 +1309,8 @@ if st.session_state.request_history:
             "Status": record.get("status", "Pending")
         })
 
-    history_df = pd.DataFrame(history_rows)
-
     st.dataframe(
-        history_df,
+        pd.DataFrame(history_rows),
         width="stretch",
         hide_index=True
     )
@@ -1190,20 +1368,18 @@ if st.session_state.request_history:
 
     export_df = pd.DataFrame(export_rows)
 
-    csv_data = export_df.to_csv(
-        index=False
-    ).encode("utf-8-sig")
-
     st.download_button(
         label="📥 Download Staffing Requests (CSV)",
-        data=csv_data,
+        data=export_df.to_csv(
+            index=False
+        ).encode("utf-8-sig"),
         file_name="resourceplanner_staffing_requests.csv",
         mime="text/csv",
         type="primary"
     )
 
     # ----------------------------------------------
-    # MANAGE REQUEST STATUS
+    # STATUS MANAGEMENT
     # ----------------------------------------------
 
     st.divider()
@@ -1253,13 +1429,24 @@ if st.session_state.request_history:
 
             selected_record["status"] = new_status
 
-            st.success(
-                f"Request status updated to {new_status}."
-            )
+            try:
 
-            st.rerun()
+                update_request_in_database(selected_record)
 
-    st.write("**Current Status:**", selected_record["status"])
+                st.success(
+                    f"Request status updated to {new_status}."
+                )
+
+                st.rerun()
+
+            except sqlite3.Error as error:
+
+                st.error(f"Database error: {error}")
+
+    st.write(
+        "**Current Status:**",
+        selected_record["status"]
+    )
 
     # ----------------------------------------------
     # SELECTED REQUEST DETAILS
@@ -1309,7 +1496,7 @@ else:
 
 
 # ==================================================
-# 19. FOOTER
+# 20. FOOTER
 # ==================================================
 
 st.divider()

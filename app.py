@@ -40,7 +40,7 @@ st.write(
 
 
 # ==================================================
-# 3. SAMPLE EMPLOYEE DATA
+# 3. EMPLOYEE DATA - 10 EMPLOYEES
 # ==================================================
 
 employees = pd.DataFrame({
@@ -49,42 +49,83 @@ employees = pd.DataFrame({
         "Sarah",
         "David",
         "Emma",
-        "Michael"
+        "Michael",
+        "Olivia",
+        "James",
+        "Sophia",
+        "Daniel",
+        "Noah"
     ],
+
     "Skills": [
         ["Python", "SQL", "Data Analysis"],
         ["Python", "Machine Learning", "Data Analysis"],
         ["SQL", "Database Management"],
         ["Python", "SQL", "Data Analysis", "Excel"],
-        ["SQL", "Python", "Data Visualization"]
+        ["SQL", "Python", "Data Visualization"],
+        ["Python", "SQL", "Machine Learning"],
+        ["Python", "Machine Learning", "Data Analysis"],
+        ["SQL", "Python", "Machine Learning"],
+        ["Python", "SQL", "Data Analysis"],
+        ["Python", "SQL", "Machine Learning", "Excel"]
     ],
-    "Assigned Hours": [15, 12, 10, 8, 12],
-    "Available Hours": [20, 20, 18, 20, 20]
+
+    "Assigned Hours": [
+        15, 12, 10, 8, 12,
+        5, 6, 4, 8, 3
+    ],
+
+    "Available Hours": [
+        20, 20, 18, 20, 20,
+        20, 20, 20, 20, 20
+    ]
 })
 
 employees["Remaining Hours"] = (
-    employees["Available Hours"] -
-    employees["Assigned Hours"]
+    employees["Available Hours"]
+    - employees["Assigned Hours"]
 )
 
 employees["Workload (%)"] = (
-    employees["Assigned Hours"] /
-    employees["Available Hours"] * 100
+    employees["Assigned Hours"]
+    / employees["Available Hours"]
+    * 100
 )
 
 
 # ==================================================
-# 4. SAMPLE PROJECT DATA
+# 4. PROJECT DATA
 # ==================================================
 
 projects = pd.DataFrame({
     "Project": ["Alpha", "Beta", "Gamma"],
-    "Status": ["In Progress", "In Progress", "Planning"]
+    "Status": [
+        "In Progress",
+        "In Progress",
+        "Planning"
+    ]
 })
 
 
 # ==================================================
-# 5. DASHBOARD OVERVIEW
+# 5. SESSION STATE
+# ==================================================
+
+if "submitted_request" not in st.session_state:
+    st.session_state.submitted_request = None
+
+if "ai_result" not in st.session_state:
+    st.session_state.ai_result = None
+
+if "request_history" not in st.session_state:
+    st.session_state.request_history = []
+
+if "current_request_id" not in st.session_state:
+    st.session_state.current_request_id = None
+
+
+# ==================================================
+# 6. DASHBOARD OVERVIEW
 # ==================================================
 
 st.divider()
@@ -107,7 +148,7 @@ col4.metric(
 
 
 # ==================================================
-# 6. EMPLOYEE WORKLOAD
+# 7. EMPLOYEE WORKLOAD
 # ==================================================
 
 st.divider()
@@ -128,8 +169,10 @@ st.subheader("Employee Details")
 
 employee_display = employees.copy()
 
-employee_display["Skills"] = employee_display["Skills"].apply(
-    lambda skills: ", ".join(skills)
+employee_display["Skills"] = (
+    employee_display["Skills"].apply(
+        lambda skills: ", ".join(skills)
+    )
 )
 
 st.dataframe(
@@ -140,7 +183,7 @@ st.dataframe(
 
 
 # ==================================================
-# 7. PROJECT OVERVIEW
+# 8. PROJECT OVERVIEW
 # ==================================================
 
 st.divider()
@@ -154,7 +197,7 @@ st.dataframe(
 
 
 # ==================================================
-# 8. GEMINI CLIENT
+# 9. GEMINI CLIENT
 # ==================================================
 
 def get_gemini_client():
@@ -165,64 +208,9 @@ def get_gemini_client():
             "Please check your private .env file."
         )
 
-    return genai.Client(api_key=GEMINI_API_KEY)
-
-
-# ==================================================
-# 9. GEMINI AI STAFFING ANALYSIS
-# ==================================================
-
-def interpret_staffing_request(request_data):
-
-    client = get_gemini_client()
-
-    prompt = f"""
-You are an AI staffing assistant for ResourcePlanner.
-
-Analyze the following staffing request.
-
-Return only valid JSON with these fields:
-
-- project
-- employees_required
-- required_skills
-- priority
-- estimated_hours
-- deadline
-- explanation
-
-Instructions:
-
-1. Use only the supplied information.
-2. Do not invent employee names.
-3. Do not invent employee availability.
-4. Do not claim that an assignment is feasible.
-5. Do not change the supplied numbers or deadline.
-6. Identify missing information clearly.
-7. Identify conflicting information between the description
-   and structured fields.
-8. Provide a clear explanation.
-
-Staffing request:
-
-{json.dumps(request_data, ensure_ascii=False)}
-"""
-
-    response = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt
+    return genai.Client(
+        api_key=GEMINI_API_KEY
     )
-
-    if not response.text:
-        raise ValueError("Gemini returned an empty response.")
-
-    result_text = response.text.strip()
-
-    if result_text.startswith("```"):
-        result_text = result_text.split("\n", 1)[1]
-        result_text = result_text.rsplit("```", 1)[0].strip()
-
-    return json.loads(result_text)
 
 
 # ==================================================
@@ -232,15 +220,15 @@ Staffing request:
 def match_employees(request_data, employee_data):
 
     required_skills = {
-        skill.lower()
+        skill.strip().lower()
         for skill in request_data["required_skills"]
     }
 
     employee_results = []
 
     required_hours = (
-        request_data["estimated_hours"] /
-        request_data["employees_required"]
+        request_data["estimated_hours"]
+        / request_data["employees_required"]
     )
 
     for _, employee in employee_data.iterrows():
@@ -250,8 +238,13 @@ def match_employees(request_data, employee_data):
             for skill in employee["Skills"]
         }
 
-        matched_skills = required_skills & employee_skills
-        missing_skills = required_skills - employee_skills
+        matched_skills = (
+            required_skills & employee_skills
+        )
+
+        missing_skills = (
+            required_skills - employee_skills
+        )
 
         match_percentage = (
             len(matched_skills) / len(required_skills) * 100
@@ -269,21 +262,41 @@ def match_employees(request_data, employee_data):
         )
 
         employee_results.append({
+
             "Employee": employee["Employee"],
-            "Matched Skills": ", ".join(sorted(matched_skills)),
-            "Missing Skills": ", ".join(sorted(missing_skills)),
-            "Skill Match (%)": round(match_percentage, 1),
-            "Remaining Hours": int(employee["Remaining Hours"]),
-            "Required Hours": round(required_hours, 1),
+
+            "Matched Skills": ", ".join(
+                sorted(matched_skills)
+            ),
+
+            "Missing Skills": ", ".join(
+                sorted(missing_skills)
+            ),
+
+            "Skill Match (%)": round(
+                match_percentage, 1
+            ),
+
+            "Remaining Hours": int(
+                employee["Remaining Hours"]
+            ),
+
+            "Required Hours": round(
+                required_hours, 1
+            ),
+
             "Capacity Available": (
                 "Yes" if has_required_capacity else "No"
             ),
-            "Eligible": "Yes" if is_eligible else "No"
+
+            "Eligible": (
+                "Yes" if is_eligible else "No"
+            )
         })
 
     results = pd.DataFrame(employee_results)
 
-    return results.sort_values(
+    results = results.sort_values(
         by=[
             "Eligible",
             "Skill Match (%)",
@@ -292,22 +305,95 @@ def match_employees(request_data, employee_data):
         ascending=[False, False, False]
     )
 
+    return results
+
 
 # ==================================================
-# 11. SESSION STATE
+# 11. GEMINI AI STAFFING ANALYSIS
 # ==================================================
 
-if "submitted_request" not in st.session_state:
-    st.session_state.submitted_request = None
+def interpret_staffing_request(
+    request_data,
+    matching_results
+):
 
-if "ai_result" not in st.session_state:
-    st.session_state.ai_result = None
+    client = get_gemini_client()
 
-if "request_history" not in st.session_state:
-    st.session_state.request_history = []
+    employee_data = matching_results.to_dict(
+        orient="records"
+    )
 
-if "current_request_id" not in st.session_state:
-    st.session_state.current_request_id = None
+    prompt = f"""
+You are an AI staffing assistant for ResourcePlanner.
+
+Analyze the staffing request and employee matching results.
+
+STAFFING REQUEST:
+
+{json.dumps(request_data, ensure_ascii=False)}
+
+EMPLOYEE MATCHING RESULTS:
+
+{json.dumps(employee_data, ensure_ascii=False)}
+
+Return only valid JSON with these fields:
+
+- project
+- employees_required
+- required_skills
+- priority
+- estimated_hours
+- deadline
+- recommended_employees
+- staffing_conclusion
+- explanation
+
+Each recommended employee must include:
+
+- employee
+- matched_skills
+- missing_skills
+- remaining_hours
+- recommendation_reason
+
+IMPORTANT RULES:
+
+1. Use only the supplied information.
+2. Recommend only employees marked Eligible = Yes.
+3. Never invent employee names.
+4. Never invent employee skills or availability.
+5. Do not change the supplied request values.
+6. Explain if there are not enough eligible employees.
+7. Do not claim final assignment feasibility.
+8. Final allocations must be validated by the optimization solver.
+9. Return valid JSON only.
+"""
+
+    response = client.models.generate_content(
+        model="gemini-3.5-flash-lite",
+        contents=prompt
+    )
+
+    if not response.text:
+        raise ValueError(
+            "Gemini returned an empty response."
+        )
+
+    result_text = response.text.strip()
+
+    if result_text.startswith("```"):
+
+        result_text = result_text.split(
+            "\n", 1
+        )[1]
+
+        result_text = result_text.rsplit(
+            "```", 1
+        )[0].strip()
+
+    result = json.loads(result_text)
+
+    return result
 
 
 # ==================================================
@@ -375,9 +461,13 @@ with st.form("staffing_request_form"):
             step=1
         )
 
-        deadline = st.date_input("Project Deadline")
+        deadline = st.date_input(
+            "Project Deadline"
+        )
 
-    st.caption("Enter multiple skills separated by commas.")
+    st.caption(
+        "Enter multiple skills separated by commas."
+    )
 
     submitted = st.form_submit_button(
         "Submit Staffing Request",
@@ -394,47 +484,79 @@ if submitted:
 
     if not request.strip():
 
-        st.warning("Please describe your staffing requirements.")
+        st.warning(
+            "Please describe your staffing requirements."
+        )
 
     elif not required_skills.strip():
 
-        st.warning("Please enter at least one required skill.")
+        st.warning(
+            "Please enter at least one required skill."
+        )
 
     else:
 
-        request_data = {
-            "project": project_name,
-            "description": request.strip(),
-            "priority": priority,
-            "employees_required": int(employee_count),
-            "required_skills": [
-                skill.strip()
-                for skill in required_skills.split(",")
-                if skill.strip()
-            ],
-            "estimated_hours": int(estimated_hours),
-            "deadline": str(deadline)
-        }
+        skills_list = [
+            skill.strip()
+            for skill in required_skills.split(",")
+            if skill.strip()
+        ]
 
-        request_id = uuid.uuid4().hex[:8]
+        if not skills_list:
 
-        st.session_state.submitted_request = request_data
-        st.session_state.ai_result = None
-        st.session_state.current_request_id = request_id
+            st.warning(
+                "Please enter valid required skills."
+            )
 
-        history_record = {
-            "request_id": request_id,
-            "submitted_at": datetime.now().strftime(
-                "%Y-%m-%d %H:%M:%S"
-            ),
-            "request": request_data.copy(),
-            "ai_result": None,
-            "status": "Pending"
-        }
+        else:
 
-        st.session_state.request_history.append(
-            history_record
-        )
+            request_data = {
+
+                "project": project_name,
+
+                "description": request.strip(),
+
+                "priority": priority,
+
+                "employees_required": int(
+                    employee_count
+                ),
+
+                "required_skills": skills_list,
+
+                "estimated_hours": int(
+                    estimated_hours
+                ),
+
+                "deadline": str(deadline)
+            }
+
+            request_id = uuid.uuid4().hex[:8]
+
+            st.session_state.submitted_request = (
+                request_data
+            )
+
+            st.session_state.ai_result = None
+
+            st.session_state.current_request_id = (
+                request_id
+            )
+
+            st.session_state.request_history.append({
+
+                "request_id": request_id,
+
+                "submitted_at": datetime.now().strftime(
+                    "%Y-%m-%d %H:%M:%S"
+                ),
+
+                "request": request_data.copy(),
+
+                "ai_result": None,
+
+                "status": "Pending"
+            })
 
 
 # ==================================================
@@ -443,10 +565,15 @@ if submitted:
 
 if st.session_state.submitted_request is not None:
 
-    saved_request = st.session_state.submitted_request
+    saved_request = (
+        st.session_state.submitted_request
+    )
 
     st.divider()
-    st.success("Your staffing request has been submitted successfully!")
+
+    st.success(
+        "Your staffing request has been submitted successfully!"
+    )
 
     st.subheader("Request Summary")
 
@@ -464,7 +591,9 @@ if st.session_state.submitted_request is not None:
         st.write(saved_request["employees_required"])
 
         st.write("**Required Skills**")
-        st.write(", ".join(saved_request["required_skills"]))
+        st.write(
+            ", ".join(saved_request["required_skills"])
+        )
 
     with col2:
 
@@ -479,15 +608,15 @@ if st.session_state.submitted_request is not None:
 
 
     # ==================================================
-    # 15. EMPLOYEE SKILL MATCHING RESULTS
+    # 15. EMPLOYEE MATCHING RESULTS
     # ==================================================
 
     st.divider()
     st.header("Employee Skill Matching")
 
     st.write(
-        "The system compares requested skills and estimated "
-        "workload against the sample employee records."
+        "The system compares requested skills and "
+        "estimated workload against employee records."
     )
 
     matching_results = match_employees(
@@ -499,7 +628,9 @@ if st.session_state.submitted_request is not None:
         matching_results["Eligible"] == "Yes"
     ]
 
-    required_employee_count = saved_request["employees_required"]
+    required_employee_count = (
+        saved_request["employees_required"]
+    )
 
     st.metric(
         "Eligible Employees",
@@ -516,13 +647,15 @@ if st.session_state.submitted_request is not None:
 
         st.success(
             f"{len(eligible_employees)} employees meet "
-            "the preliminary individual skill and capacity checks."
+            "the preliminary skill and capacity checks."
         )
 
         st.subheader("Recommended Candidates")
 
         st.dataframe(
-            eligible_employees.head(required_employee_count),
+            eligible_employees.head(
+                required_employee_count
+            ),
             width="stretch",
             hide_index=True
         )
@@ -530,19 +663,20 @@ if st.session_state.submitted_request is not None:
     else:
 
         st.warning(
-            f"Only {len(eligible_employees)} employees meet "
-            f"all individual checks. {required_employee_count} "
-            "employees are required."
+            f"Only {len(eligible_employees)} employees "
+            f"meet all individual skill and capacity checks. "
+            f"{required_employee_count} employees are required."
         )
 
         st.write(
             "Consider adjusting the staffing request "
-            "or reviewing employee skill records."
+            "or reviewing the employee skill records."
         )
 
     st.caption(
-        "These are preliminary individual checks. They do not "
-        "guarantee complete assignment feasibility across projects."
+        "These are preliminary individual checks. "
+        "They do not guarantee that the complete assignment "
+        "is feasible across all projects."
     )
 
 
@@ -554,8 +688,8 @@ if st.session_state.submitted_request is not None:
     st.subheader("AI Staffing Request Analysis")
 
     st.write(
-        "Gemini AI interprets the manager's request "
-        "and provides a structured explanation."
+        "Gemini AI analyzes the staffing request and "
+        "employee matching results."
     )
 
     if st.button(
@@ -565,25 +699,34 @@ if st.session_state.submitted_request is not None:
 
         try:
 
-            with st.spinner("Gemini is analyzing your request..."):
+            with st.spinner(
+                "Gemini is analyzing your staffing request..."
+            ):
 
-                ai_result = interpret_staffing_request(saved_request)
+                ai_result = interpret_staffing_request(
+                    saved_request,
+                    matching_results
+                )
 
                 st.session_state.ai_result = ai_result
 
                 for record in st.session_state.request_history:
 
                     if (
-                        record["request_id"] ==
-                        st.session_state.current_request_id
+                        record["request_id"]
+                        == st.session_state.current_request_id
                     ):
 
                         record["ai_result"] = ai_result
                         break
 
+                st.rerun()
+
         except Exception as error:
 
-            st.error(f"AI analysis failed: {error}")
+            st.error(
+                f"AI analysis failed: {error}"
+            )
 
 
     # ==================================================
@@ -594,7 +737,9 @@ if st.session_state.submitted_request is not None:
 
         result = st.session_state.ai_result
 
-        st.success("AI analysis completed successfully!")
+        st.success(
+            "AI analysis completed successfully!"
+        )
 
         st.subheader("AI Interpretation")
 
@@ -602,7 +747,10 @@ if st.session_state.submitted_request is not None:
 
         col1, col2, col3 = st.columns(3)
 
-        col1.metric("Project", result.get("project", "N/A"))
+        col1.metric(
+            "Project",
+            result.get("project", "N/A")
+        )
 
         col2.metric(
             "Employees Required",
@@ -624,12 +772,16 @@ if st.session_state.submitted_request is not None:
 
             st.write("**Project Priority**")
 
-            priority_value = result.get("priority", "N/A")
+            priority_value = result.get(
+                "priority", "N/A"
+            )
 
             if priority_value == "High":
                 st.error(priority_value)
+
             elif priority_value == "Medium":
                 st.warning(priority_value)
+
             else:
                 st.info(priority_value)
 
@@ -644,11 +796,16 @@ if st.session_state.submitted_request is not None:
 
         if isinstance(skills, list) and skills:
 
-            skill_columns = st.columns(min(len(skills), 3))
+            skill_columns = st.columns(
+                min(len(skills), 3)
+            )
 
             for index, skill in enumerate(skills):
 
-                with skill_columns[index % len(skill_columns)]:
+                with skill_columns[
+                    index % len(skill_columns)
+                ]:
+
                     st.info(f"✓ {skill}")
 
         else:
@@ -657,13 +814,106 @@ if st.session_state.submitted_request is not None:
 
         st.divider()
 
-        st.markdown("### Gemini AI Explanation")
+        # AI EMPLOYEE RECOMMENDATIONS
+
+        st.markdown("### AI Employee Recommendations")
+
+        ai_recommendations = result.get(
+            "recommended_employees", []
+        )
+
+        eligible_names = set(
+            eligible_employees["Employee"].tolist()
+        )
+
+        valid_recommendations = [
+            item
+            for item in ai_recommendations
+            if item.get("employee") in eligible_names
+        ]
+
+        if valid_recommendations:
+
+            for recommendation in valid_recommendations:
+
+                employee_name = recommendation.get(
+                    "employee", "Unknown"
+                )
+
+                with st.expander(
+                    f"👤 {employee_name}",
+                    expanded=True
+                ):
+
+                    st.write("**Matched Skills**")
+
+                    st.write(
+                        ", ".join(
+                            recommendation.get(
+                                "matched_skills", []
+                            )
+                        ) or "None"
+                    )
+
+                    st.write("**Missing Skills**")
+
+                    st.write(
+                        ", ".join(
+                            recommendation.get(
+                                "missing_skills", []
+                            )
+                        ) or "None"
+                    )
+
+                    st.write("**Remaining Hours**")
+
+                    st.write(
+                        recommendation.get(
+                            "remaining_hours", "N/A"
+                        )
+                    )
+
+                    st.write("**Recommendation Reason**")
+
+                    st.write(
+                        recommendation.get(
+                            "recommendation_reason",
+                            "No reason provided."
+                        )
+                    )
+
+        else:
+
+            st.warning(
+                "No eligible employees were recommended "
+                "by the AI analysis."
+            )
+
+        st.divider()
+
+        # STAFFING CONCLUSION
+
+        st.markdown("### Staffing Conclusion")
 
         st.info(
-            result.get("explanation", "No explanation available.")
+            result.get(
+                "staffing_conclusion",
+                "No staffing conclusion available."
+            )
+        )
+
+        st.markdown("### Gemini AI Explanation")
+
+        st.write(
+            result.get(
+                "explanation",
+                "No explanation available."
+            )
         )
 
         st.divider()
+
+        # STAFFING ASSESSMENT
 
         st.markdown("### Staffing Assessment")
 
@@ -671,20 +921,23 @@ if st.session_state.submitted_request is not None:
 
             st.success(
                 "The required number of employees pass "
-                "the preliminary individual checks."
+                "the preliminary individual skill and "
+                "capacity checks."
             )
 
         else:
 
             st.warning(
-                "There are not enough individually eligible "
+                "The current employee records do not "
+                "contain enough individually eligible "
                 "employees for this request."
             )
 
         st.warning(
-            "Final assignment feasibility must be verified by "
-            "the optimization solver using all employee commitments, "
-            "project deadlines and workload constraints."
+            "Final assignment feasibility must be "
+            "verified by the optimization solver using "
+            "all employee commitments, project deadlines "
+            "and workload constraints."
         )
 
         with st.expander("View Technical AI Response"):
@@ -698,33 +951,43 @@ if st.session_state.submitted_request is not None:
 st.divider()
 st.header("Staffing Request History")
 
-st.write(
-    "View previously submitted staffing requests "
-    "and their Gemini AI analysis."
-)
-
 if st.session_state.request_history:
 
     history_rows = []
 
-    for record in reversed(st.session_state.request_history):
+    for record in st.session_state.request_history:
 
         request_data = record["request"]
 
         history_rows.append({
+
             "Request ID": record["request_id"],
+
             "Submitted At": record["submitted_at"],
+
             "Project": request_data["project"],
+
             "Priority": request_data["priority"],
-            "Employees": request_data["employees_required"],
-            "Estimated Hours": request_data["estimated_hours"],
+
+            "Employees Required": (
+                request_data["employees_required"]
+            ),
+
+            "Estimated Hours": (
+                request_data["estimated_hours"]
+            ),
+
             "Deadline": request_data["deadline"],
+
             "AI Analysis": (
                 "Completed"
-                if record["ai_result"] is not None
+                if record.get("ai_result") is not None
                 else "Pending"
             ),
-            "Status": record.get("status", "Pending")
+
+            "Status": record.get(
+                "status", "Pending"
+            )
         })
 
     history_df = pd.DataFrame(history_rows)
@@ -735,10 +998,9 @@ if st.session_state.request_history:
         hide_index=True
     )
 
-
-    # ==================================================
-    # 18A. CSV EXPORT
-    # ==================================================
+    # ----------------------------------------------
+    # CSV EXPORT
+    # ----------------------------------------------
 
     st.divider()
     st.subheader("Export Staffing Requests")
@@ -757,23 +1019,35 @@ if st.session_state.request_history:
         )
 
         export_rows.append({
+
             "Request ID": record["request_id"],
             "Submitted At": record["submitted_at"],
             "Project": request_data["project"],
             "Description": request_data["description"],
             "Priority": request_data["priority"],
-            "Employees Required": request_data["employees_required"],
+
+            "Employees Required": (
+                request_data["employees_required"]
+            ),
+
             "Required Skills": ", ".join(
                 request_data["required_skills"]
             ),
-            "Estimated Hours": request_data["estimated_hours"],
+
+            "Estimated Hours": (
+                request_data["estimated_hours"]
+            ),
+
             "Deadline": request_data["deadline"],
+
             "AI Analysis": (
                 "Completed"
                 if ai_result is not None
                 else "Pending"
             ),
+
             "AI Explanation": ai_explanation,
+
             "Status": record.get("status", "Pending")
         })
 
@@ -791,35 +1065,36 @@ if st.session_state.request_history:
         type="primary"
     )
 
+    # ----------------------------------------------
+    # SELECT HISTORICAL REQUEST
+    # ----------------------------------------------
 
-    # ==================================================
-    # 18B. REQUEST DETAILS
-    # ==================================================
+    st.divider()
+    st.subheader("Manage Request Status")
 
-    st.subheader("Request Details")
-
-    history_options = {
-        (
-            f'{record["request"]["project"]} | '
-            f'{record["submitted_at"]} | '
+    request_options = {
+        record["request_id"]: (
+            f'{record["request"]["project"]} - '
             f'{record["request_id"]}'
-        ): record
-        for record in reversed(st.session_state.request_history)
+        )
+        for record in st.session_state.request_history
     }
 
-    selected_label = st.selectbox(
-        "Select a previous request",
-        options=list(history_options.keys())
+    selected_request_id = st.selectbox(
+        "Select a staffing request",
+        options=list(request_options.keys()),
+        format_func=lambda x: request_options[x]
     )
 
-    selected_record = history_options[selected_label]
+    selected_record = next(
+        record
+        for record in st.session_state.request_history
+        if record["request_id"] == selected_request_id
+    )
 
-
-    # ==================================================
-    # 18C. REQUEST STATUS MANAGEMENT
-    # ==================================================
-
-    st.subheader("Manage Request Status")
+    # ----------------------------------------------
+    # UPDATE STATUS
+    # ----------------------------------------------
 
     status_options = [
         "Pending",
@@ -828,19 +1103,18 @@ if st.session_state.request_history:
     ]
 
     current_status = selected_record.get(
-        "status",
-        "Pending"
+        "status", "Pending"
     )
 
     with st.form(
-        key=f"status_form_{selected_record['request_id']}"
+        key=f"status_form_{selected_request_id}"
     ):
 
         new_status = st.selectbox(
             "Update Request Status",
             status_options,
             index=status_options.index(current_status),
-            key=f"status_select_{selected_record['request_id']}"
+            key=f"status_select_{selected_request_id}"
         )
 
         save_status = st.form_submit_button(
@@ -853,78 +1127,67 @@ if st.session_state.request_history:
             selected_record["status"] = new_status
 
             st.success(
-                f"Request status successfully updated to {new_status}!"
+                f"Request status updated to {new_status}."
             )
 
             st.rerun()
 
+    st.write("**Current Status**")
+    st.write(selected_record.get("status", "Pending"))
 
-    # ==================================================
-    # 18D. DISPLAY SELECTED REQUEST
-    # ==================================================
+    # ----------------------------------------------
+    # REQUEST DETAILS
+    # ----------------------------------------------
 
-    selected_request = selected_record["request"]
+    st.divider()
+    st.subheader("Selected Request Details")
 
-    col1, col2 = st.columns(2)
+    saved_request = selected_record["request"]
 
-    with col1:
-
-        st.write("**Project:**", selected_request["project"])
-        st.write("**Priority:**", selected_request["priority"])
-
-        st.write(
-            "**Employees Required:**",
-            selected_request["employees_required"]
-        )
-
-        st.write(
-            "**Required Skills:**",
-            ", ".join(selected_request["required_skills"])
-        )
-
-    with col2:
-
-        st.write(
-            "**Estimated Hours:**",
-            selected_request["estimated_hours"]
-        )
-
-        st.write("**Deadline:**", selected_request["deadline"])
-
-        st.write(
-            "**Submitted At:**",
-            selected_record["submitted_at"]
-        )
-
-    st.write("**Staffing Description:**")
-    st.write(selected_request["description"])
+    st.write("**Project:**", saved_request["project"])
+    st.write("**Priority:**", saved_request["priority"])
 
     st.write(
-        "**Current Status:**",
-        selected_record.get("status", "Pending")
+        "**Employees Required:**",
+        saved_request["employees_required"]
     )
 
-    if selected_record["ai_result"] is not None:
+    st.write(
+        "**Required Skills:**",
+        ", ".join(saved_request["required_skills"])
+    )
 
-        st.subheader("Saved Gemini AI Analysis")
+    st.write(
+        "**Estimated Hours:**",
+        saved_request["estimated_hours"]
+    )
 
-        st.info(
+    st.write(
+        "**Deadline:**",
+        saved_request["deadline"]
+    )
+
+    st.write(
+        "**Description:**",
+        saved_request["description"]
+    )
+
+    if selected_record.get("ai_result"):
+
+        st.write("**AI Explanation:**")
+
+        st.write(
             selected_record["ai_result"].get(
                 "explanation",
                 "No explanation available."
             )
         )
 
-    else:
-
-        st.warning(
-            "Gemini AI analysis has not been completed "
-            "for this request."
-        )
-
 else:
 
-    st.info("No staffing requests have been submitted yet.")
+    st.info(
+        "No staffing requests have been submitted yet."
+    )
 
 
 # ==================================================

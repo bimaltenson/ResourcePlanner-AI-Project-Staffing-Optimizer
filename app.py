@@ -94,10 +94,12 @@ col1, col2, col3, col4 = st.columns(4)
 
 col1.metric("Total Employees", len(employees))
 col2.metric("Total Projects", len(projects))
+
 col3.metric(
     "Assigned Hours",
     int(employees["Assigned Hours"].sum())
 )
+
 col4.metric(
     "Available Hours",
     int(employees["Remaining Hours"].sum())
@@ -733,6 +735,67 @@ if st.session_state.request_history:
         hide_index=True
     )
 
+
+    # ==================================================
+    # 18A. CSV EXPORT
+    # ==================================================
+
+    st.divider()
+    st.subheader("Export Staffing Requests")
+
+    export_rows = []
+
+    for record in st.session_state.request_history:
+
+        request_data = record["request"]
+        ai_result = record.get("ai_result")
+
+        ai_explanation = (
+            ai_result.get("explanation", "")
+            if isinstance(ai_result, dict)
+            else ""
+        )
+
+        export_rows.append({
+            "Request ID": record["request_id"],
+            "Submitted At": record["submitted_at"],
+            "Project": request_data["project"],
+            "Description": request_data["description"],
+            "Priority": request_data["priority"],
+            "Employees Required": request_data["employees_required"],
+            "Required Skills": ", ".join(
+                request_data["required_skills"]
+            ),
+            "Estimated Hours": request_data["estimated_hours"],
+            "Deadline": request_data["deadline"],
+            "AI Analysis": (
+                "Completed"
+                if ai_result is not None
+                else "Pending"
+            ),
+            "AI Explanation": ai_explanation,
+            "Status": record.get("status", "Pending")
+        })
+
+    export_df = pd.DataFrame(export_rows)
+
+    csv_data = export_df.to_csv(
+        index=False
+    ).encode("utf-8-sig")
+
+    st.download_button(
+        label="📥 Download Staffing Requests (CSV)",
+        data=csv_data,
+        file_name="resourceplanner_staffing_requests.csv",
+        mime="text/csv",
+        type="primary"
+    )
+
+
+    # ==================================================
+    # 18B. REQUEST DETAILS
+    # ==================================================
+
     st.subheader("Request Details")
 
     history_options = {
@@ -751,9 +814,10 @@ if st.session_state.request_history:
 
     selected_record = history_options[selected_label]
 
-    # ----------------------------------------------
-    # REQUEST STATUS MANAGEMENT
-    # ----------------------------------------------
+
+    # ==================================================
+    # 18C. REQUEST STATUS MANAGEMENT
+    # ==================================================
 
     st.subheader("Manage Request Status")
 
@@ -763,7 +827,10 @@ if st.session_state.request_history:
         "Rejected"
     ]
 
-    current_status = selected_record.get("status", "Pending")
+    current_status = selected_record.get(
+        "status",
+        "Pending"
+    )
 
     with st.form(
         key=f"status_form_{selected_record['request_id']}"
@@ -791,9 +858,10 @@ if st.session_state.request_history:
 
             st.rerun()
 
-    # ----------------------------------------------
-    # REQUEST DETAILS
-    # ----------------------------------------------
+
+    # ==================================================
+    # 18D. DISPLAY SELECTED REQUEST
+    # ==================================================
 
     selected_request = selected_record["request"]
 
